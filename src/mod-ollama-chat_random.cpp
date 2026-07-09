@@ -8,6 +8,8 @@
 #include "PlayerbotMgr.h"
 #include "ObjectAccessor.h"
 #include "Chat.h"
+#include "ChannelMgr.h"
+#include "Channel.h"
 #include "fmt/core.h"
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_personality.h"
@@ -84,7 +86,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
     {
         Player* player = itr.second;
         if (!player->IsInWorld()) continue;
-        if (!sPlayerbotsMgr->GetPlayerbotAI(player))
+        if (!PlayerbotsMgr::instance().GetPlayerbotAI(player))
             realPlayers.push_back(player);
     }
 
@@ -93,7 +95,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
     for (auto const& itr : allPlayers)
     {
         Player* bot = itr.second;
-        PlayerbotAI* ai = sPlayerbotsMgr->GetPlayerbotAI(bot);
+        PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
         if (!ai) continue;
         if (!bot->IsInWorld() || bot->IsBeingTeleported()) continue;
         if (processedBotsThisTick.count(bot->GetGUID().GetRawValue())) continue;
@@ -108,7 +110,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                 Player* player = pair.second;
                 if (!player || !player->IsInWorld())
                     continue;
-                if (sPlayerbotsMgr->GetPlayerbotAI(player))
+                if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
                     continue;
                 if (player->GetGuild() && player->GetGuild()->GetId() == guild->GetId())
                 {
@@ -118,7 +120,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             }
         }
 
-        // For non-guild random chatter, require proximity to a real player, unless in guild with real player and flag is checked
+        // For non-guild random chatter, require proximity to a real player
         bool nearRealPlayer = false;
         for (Player* realPlayer : realPlayers)
         {
@@ -129,43 +131,13 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             }
         }
 
-        //Placeholder - Area chat channels proximity check goes here.
-
-        bool allowWithoutProximity = g_RestrictBotsToPartyMembers && guild && hasRealPlayerInGuild;
+        // Guild bots with real guild members online can bypass proximity requirement
+        bool allowWithoutProximity = guild && hasRealPlayerInGuild;
         if (!allowWithoutProximity && !nearRealPlayer)
             continue;
 
-        // Apply party restriction for random chatter
-        if (g_RestrictBotsToPartyMembers)
-        {
-            Group* botGroup = bot->GetGroup();
-            if (!botGroup || (botGroup->isRaidGroup() && !botGroup->isBGGroup()))
-            {
-                // Bot is not in a valid party, skip
-                continue;
-            }
-            
-            // Check if there's at least one real player in the group
-            bool hasRealPlayerInParty = false;
-            for (GroupReference* ref = botGroup->GetFirstMember(); ref; ref = ref->next())
-            {
-                Player* member = ref->GetSource();
-                if (member && !sPlayerbotsMgr->GetPlayerbotAI(member))
-                {
-                    hasRealPlayerInParty = true;
-                    break;
-                }
-            }
-            
-            if (!hasRealPlayerInParty)
-            {
-                // No real players in party, skip
-                continue;
-            }
-        }
-
-            uint64_t guid = bot->GetGUID().GetRawValue();
-            processedBotsThisTick.insert(guid);
+        uint64_t guid = bot->GetGUID().GetRawValue();
+        processedBotsThisTick.insert(guid);
 
             time_t now = time(nullptr);
 
@@ -178,7 +150,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             if (now < nextRandomChatTime[guid])
                 continue;
 
-            if(urand(0, 99) > g_RandomChatterBotCommentChance)
+            if(urand(0, 99) >= g_RandomChatterBotCommentChance)
                 continue;
 
             std::string environmentInfo;
@@ -232,220 +204,6 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                         std::string templ = g_EnvCommentEquippedItem[tempIdx];
                         candidateComments.push_back(SafeFormat(templ, fmt::arg("item_name", randomEquipped->GetTemplate()->Name1)));
                     }
-                }
-            }
-
-            // Spell
-            // Some of these are in here twice and I'm not sure why
-            {
-                struct NamedSpell
-                {
-                    uint32 id;
-                    std::string name;
-                    std::string effect;
-                    std::string cost;
-                };
-                std::vector<NamedSpell> validSpells;
-                for (const auto& spellPair : bot->GetSpellMap())
-                {
-                    uint32 spellId = spellPair.first;
-                    const SpellInfo* spellInfo = sSpellMgr->GetSpellInfo(spellId);
-                    if (!spellInfo) continue;
-                    if (spellInfo->Attributes & SPELL_ATTR0_PASSIVE)
-                        continue;
-                    if (spellInfo->SpellFamilyName == SPELLFAMILY_GENERIC)
-                        continue;
-                    if (bot->HasSpellCooldown(spellId))
-                        continue;
-
-                    std::string effectText;
-                    for (int i = 0; i < MAX_SPELL_EFFECTS; ++i)
-                    {
-                        if (!spellInfo->Effects[i].IsEffect())
-                            continue;
-                        switch (spellInfo->Effects[i].Effect)
-                        {
-                            case SPELL_EFFECT_SCHOOL_DAMAGE: effectText = "Deals damage"; break;
-                            case SPELL_EFFECT_HEAL: effectText = "Heals the target"; break;
-                            case SPELL_EFFECT_APPLY_AURA: effectText = "Applies an effect"; break;
-                            case SPELL_EFFECT_DISPEL: effectText = "Dispels magic"; break;
-                            case SPELL_EFFECT_THREAT: effectText = "Generates threat"; break;
-                            default: continue;
-                        }
-                        if (!effectText.empty())
-                            break;
-                    }
-                    if (effectText.empty())
-                        continue;
-
-                    const char* name = spellInfo->SpellName[0];
-                    if (!name || !*name)
-                        continue;
-
-                    std::string costText;
-                    if (spellInfo->ManaCost || spellInfo->ManaCostPercentage)
-                    {
-                        switch (spellInfo->PowerType)
-                        {
-                            case POWER_MANA: costText = std::to_string(spellInfo->ManaCost) + " mana"; break;
-                            case POWER_RAGE: costText = std::to_string(spellInfo->ManaCost) + " rage"; break;
-                            case POWER_FOCUS: costText = std::to_string(spellInfo->ManaCost) + " focus"; break;
-                            case POWER_ENERGY: costText = std::to_string(spellInfo->ManaCost) + " energy"; break;
-                            case POWER_RUNIC_POWER: costText = std::to_string(spellInfo->ManaCost) + " runic power"; break;
-                            default: costText = std::to_string(spellInfo->ManaCost) + " unknown resource"; break;
-                        }
-                    }
-                    else
-                    {
-                        costText = "no cost";
-                    }
-
-                    validSpells.push_back({spellId, name, effectText, costText});
-                }
-
-                if (!validSpells.empty())
-                {
-                    uint32_t spellIdx = validSpells.size() == 1 ? 0 : urand(0, validSpells.size() - 1);
-                    const NamedSpell& randomSpell = validSpells[spellIdx];
-                    if (!g_EnvCommentSpell.empty())
-                    {
-                        uint32_t tempIdx = g_EnvCommentSpell.size() == 1 ? 0 : urand(0, g_EnvCommentSpell.size() - 1);
-                        std::string templ = g_EnvCommentSpell[tempIdx];
-                        candidateComments.push_back(SafeFormat(
-                            templ,
-                            fmt::arg("spell_name", randomSpell.name),
-                            fmt::arg("spell_effect", randomSpell.effect),
-                            fmt::arg("spell_cost", randomSpell.cost)
-                        ));
-                    }
-                }
-            }
-
-            // Quest Area
-            {
-                std::vector<std::string> questAreas;
-                for (auto const& qkv : sObjectMgr->GetQuestTemplates())
-                {
-                    Quest const* qt = qkv.second;
-                    if (!qt) continue;
-                    int32 qlevel = qt->GetQuestLevel();
-                    int32 plevel = bot->GetLevel();
-                    if (qlevel < plevel - 2 || qlevel > plevel + 2)
-                        continue;
-                    uint32 zone = qt->GetZoneOrSort();
-                    if (zone == 0) continue;
-                    if (auto const* area = sAreaTableStore.LookupEntry(zone))
-                    {
-                        if (!g_EnvCommentQuestArea.empty()) {
-                            uint32_t idx = g_EnvCommentQuestArea.size() == 1 ? 0 : urand(0, g_EnvCommentQuestArea.size() - 1);
-                            std::string templ = g_EnvCommentQuestArea[idx];
-                            questAreas.push_back(SafeFormat(templ, fmt::arg("quest_area", area->area_name[LocaleConstant::LOCALE_enUS])));
-                        }
-                    }
-                }
-                if (!questAreas.empty())
-                {
-                    uint32_t qIdx = questAreas.size() == 1 ? 0 : urand(0, questAreas.size() - 1);
-                    candidateComments.push_back(questAreas[qIdx]);
-                }
-            }
-
-            // Vendor
-            {
-                Unit* unit = nullptr;
-                Acore::AnyUnitInObjectRangeCheck check(bot, g_SayDistance);
-                Acore::UnitSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(bot, unit, check);
-                Cell::VisitObjects(bot, searcher, g_SayDistance);
-
-                if (unit && unit->GetTypeId() == TYPEID_UNIT)
-                {
-                    Creature* vendor = unit->ToCreature();
-                    if (vendor->HasNpcFlag(UNIT_NPC_FLAG_VENDOR))
-                    {
-                        if (!g_EnvCommentVendor.empty()) {
-                            uint32_t idx = g_EnvCommentVendor.size() == 1 ? 0 : urand(0, g_EnvCommentVendor.size() - 1);
-                            std::string templ = g_EnvCommentVendor[idx];
-                            candidateComments.push_back(SafeFormat(templ, fmt::arg("vendor_name", vendor->GetName())));
-                        }
-                    }
-                }
-            }
-
-            // Questgiver
-            {
-                Unit* unit = nullptr;
-                Acore::AnyUnitInObjectRangeCheck check(bot, g_SayDistance);
-                Acore::UnitSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(bot, unit, check);
-                Cell::VisitObjects(bot, searcher, g_SayDistance);
-
-                if (unit && unit->GetTypeId() == TYPEID_UNIT)
-                {
-                    Creature* giver = unit->ToCreature();
-                    if (giver->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER))
-                    {
-                        auto bounds = sObjectMgr->GetCreatureQuestRelationBounds(giver->GetEntry());
-                        int n       = std::distance(bounds.first, bounds.second);
-                        if (!g_EnvCommentQuestgiver.empty()) {
-                            uint32_t idx = g_EnvCommentQuestgiver.size() == 1 ? 0 : urand(0, g_EnvCommentQuestgiver.size() - 1);
-                            std::string templ = g_EnvCommentQuestgiver[idx];
-                            candidateComments.push_back(SafeFormat(templ,
-                                fmt::arg("questgiver_name", giver->GetName()),
-                                fmt::arg("quest_count", n)
-                            ));
-                        }
-                    }
-                }
-            }
-
-            // Free bag slots
-            {
-                int freeSlots = 0;
-                for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
-                    if (!bot->GetItemByPos(i))
-                        ++freeSlots;
-                for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
-                    if (Bag* bag = bot->GetBagByPos(b))
-                        freeSlots += bag->GetFreeSlots();
-
-                if (!g_EnvCommentBagSlots.empty()) {
-                    uint32_t idx = g_EnvCommentBagSlots.size() == 1 ? 0 : urand(0, g_EnvCommentBagSlots.size() - 1);
-                    std::string templ = g_EnvCommentBagSlots[idx];
-                    candidateComments.push_back(SafeFormat(templ, fmt::arg("bag_slots", freeSlots)));
-                }
-            }
-
-            // Dungeon
-            {
-                if (bot->GetMap() && bot->GetMap()->IsDungeon())
-                {
-                    std::string name = bot->GetMap()->GetMapName();
-                    if (!g_EnvCommentDungeon.empty()) {
-                        uint32_t idx = g_EnvCommentDungeon.size() == 1 ? 0 : urand(0, g_EnvCommentDungeon.size() - 1);
-                        std::string templ = g_EnvCommentDungeon[idx];
-                        candidateComments.push_back(SafeFormat(templ, fmt::arg("dungeon_name", name)));
-                    }
-                }
-            }
-
-            // Unfinished Quest
-            {
-                std::vector<std::string> unfinished;
-                for (auto const& qs : bot->getQuestStatusMap())
-                {
-                    if (qs.second.Status == QUEST_STATUS_INCOMPLETE)
-                    {
-                        if (auto* qt = sObjectMgr->GetQuestTemplate(qs.first))
-                            if (!g_EnvCommentUnfinishedQuest.empty()) {
-                                uint32_t idx = g_EnvCommentUnfinishedQuest.size() == 1 ? 0 : urand(0, g_EnvCommentUnfinishedQuest.size() - 1);
-                                std::string templ = g_EnvCommentUnfinishedQuest[idx];
-                                unfinished.push_back(SafeFormat(templ, fmt::arg("quest_name", qt->GetTitle())));
-                            }
-                    }
-                }
-                if (!unfinished.empty())
-                {
-                    uint32_t uIdx = unfinished.size() == 1 ? 0 : urand(0, unfinished.size() - 1);
-                    candidateComments.push_back(unfinished[uIdx]);
                 }
             }
 
@@ -673,7 +431,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                     Player* player = pair.second;
                     if (!player || !player->IsInWorld())
                         continue;
-                    if (sPlayerbotsMgr->GetPlayerbotAI(player))
+                    if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
                         continue;
                     if (player->GetGuild() && player->GetGuild()->GetId() == guild->GetId())
                     {
@@ -755,20 +513,21 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                 }
             }
 
-            bool IsaGuildComment = false;
-
+            bool isGuildComment = false;
             if (!candidateComments.empty())
             {
                 uint32_t index = candidateComments.size() == 1 ? 0 : urand(0, candidateComments.size() - 1);
                 environmentInfo = candidateComments[index];
-                if (!candidateComments.empty() && !environmentInfo.empty()) {
-                    // If guildComments was appended, check if environmentInfo is one of them
-                    if (!guildComments.empty()) {
-                        for (const auto& gc : guildComments) {
-                            if (environmentInfo == gc) {
-                                IsaGuildComment = true;
-                                break;
-                            }
+                
+                // Check if the selected comment is from guild-specific comments
+                if (!guildComments.empty())
+                {
+                    for (const auto& gc : guildComments)
+                    {
+                        if (environmentInfo == gc)
+                        {
+                            isGuildComment = true;
+                            break;
                         }
                     }
                 }
@@ -781,7 +540,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
 
             auto prompt = [bot, &environmentInfo]()
             {
-                PlayerbotAI* botAI = sPlayerbotsMgr->GetPlayerbotAI(bot);
+                PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
                 if (!botAI)
                     return std::string("Error, no bot AI");
 
@@ -818,9 +577,128 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                     fmt::arg("environment_info", environmentInfo)
                 );
 
+                // Randomly choose between statement variations and question variations
+                bool hasStatements = !g_RandomChatterPromptVariations.empty();
+                bool hasQuestions = !g_RandomChatterQuestionVariations.empty();
+                
+                if (hasStatements && hasQuestions)
+                {
+                    // 50/50 chance between statement and question
+                    if (urand(0, 1) == 0)
+                    {
+                        uint32_t varIdx = urand(0, g_RandomChatterPromptVariations.size() - 1);
+                        prompt += " " + g_RandomChatterPromptVariations[varIdx];
+                    }
+                    else
+                    {
+                        uint32_t qIdx = urand(0, g_RandomChatterQuestionVariations.size() - 1);
+                        prompt += " " + g_RandomChatterQuestionVariations[qIdx];
+                    }
+                }
+                else if (hasStatements)
+                {
+                    // Only statements available
+                    uint32_t varIdx = urand(0, g_RandomChatterPromptVariations.size() - 1);
+                    prompt += " " + g_RandomChatterPromptVariations[varIdx];
+                }
+                else if (hasQuestions)
+                {
+                    // Only questions available
+                    uint32_t qIdx = urand(0, g_RandomChatterQuestionVariations.size() - 1);
+                    prompt += " " + g_RandomChatterQuestionVariations[qIdx];
+                }
+
                 return prompt;
 
             }();
+
+            // Pre-validate that we have a valid destination channel before making API call
+            bool hasValidDestination = false;
+            
+            if (isGuildComment && bot->GetGuild())
+            {
+                // Check if guild message can be sent
+                if (!g_DisableForGuild)
+                {
+                    // Check if there are real players in the guild
+                    Guild* guild = bot->GetGuild();
+                    for (auto const& pair : ObjectAccessor::GetPlayers())
+                    {
+                        Player* player = pair.second;
+                        if (!player || !player->IsInWorld())
+                            continue;
+                        if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
+                            continue;
+                        if (player->GetGuild() && player->GetGuild()->GetId() == guild->GetId())
+                        {
+                            hasValidDestination = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (bot->GetGroup())
+            {
+                // Check if party message can be sent
+                if (!g_DisableForParty)
+                {
+                    hasValidDestination = true;
+                }
+            }
+            else
+            {
+                // For non-party, non-guild-comment messages, check if real player can hear
+                bool realPlayerInSayDistance = false;
+                bool realPlayerInGeneral = false;
+                
+                // Check Say distance
+                if (!g_DisableForSayYell && bot->IsInWorld())
+                {
+                    for (auto const& pair : ObjectAccessor::GetPlayers())
+                    {
+                        Player* player = pair.second;
+                        if (!player || !player->IsInWorld())
+                            continue;
+                        if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
+                            continue;
+                        if (bot->GetDistance(player) <= g_SayDistance)
+                        {
+                            realPlayerInSayDistance = true;
+                            break;
+                        }
+                    }
+                }
+                
+                // Check General channel - verify real player is in same zone/faction (General is zone-based)
+                if (!g_DisableForCustomChannels)
+                {
+                    for (auto const& pair : ObjectAccessor::GetPlayers())
+                    {
+                        Player* player = pair.second;
+                        if (!player || !player->IsInWorld())
+                            continue;
+                        if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
+                            continue;
+                        // General channel is faction and zone specific
+                        if (player->GetTeamId() == bot->GetTeamId() && 
+                            player->GetZoneId() == bot->GetZoneId())
+                        {
+                            realPlayerInGeneral = true;
+                            break;
+                        }
+                    }
+                }
+                
+                hasValidDestination = realPlayerInSayDistance || realPlayerInGeneral;
+            }
+            
+            if (!hasValidDestination)
+            {
+                if (g_DebugEnabled)
+                    LOG_INFO("server.loading", "[Ollama Chat] Bot {} skipping random chatter (no real player can hear the message)", bot->GetName());
+                nextRandomChatTime[guid] = now + urand(g_MinRandomInterval, g_MaxRandomInterval);
+                continue;
+            }
 
             if(g_DebugEnabled)
             {
@@ -829,21 +707,53 @@ void OllamaBotRandomChatter::HandleRandomChatter()
 
             uint64_t botGuid = bot->GetGUID().GetRawValue();
 
-            std::thread([botGuid, prompt]() {
+            std::thread([botGuid, prompt, isGuildComment]() {
                 try {
                     Player* botPtr = ObjectAccessor::FindPlayer(ObjectGuid(botGuid));
                     if (!botPtr) return;
+                    
+                    // Generate response from LLM
                     std::string response = QueryOllamaAPI(prompt);
-                    if (response.empty()) return;
+                    if (response.empty())
+                    {
+                        if (g_DebugEnabled)
+                            LOG_INFO("server.loading", "[OllamaChat] Bot skipped random chatter due to API error");
+                        return;
+                    }
+                    
                     botPtr = ObjectAccessor::FindPlayer(ObjectGuid(botGuid));
                     if (!botPtr) return;
-                    PlayerbotAI* botAI = sPlayerbotsMgr->GetPlayerbotAI(botPtr);
+                    PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(botPtr);
                     if (!botAI) return;
-                    if (botPtr->GetGroup())
-                        botAI->SayToParty(response);
-                    else if (botPtr->GetGuild() && g_EnableGuildRandomAmbientChatter)
+                    
+                    // Simulate typing delay if enabled
+                    if (g_EnableTypingSimulation)
                     {
-                        // Check if there are real players in the guild
+                        uint32_t delay = g_TypingSimulationBaseDelay + (response.length() * g_TypingSimulationDelayPerChar);
+                        if (g_DebugEnabled)
+                            LOG_INFO("server.loading", "[OllamaChat] Bot simulating typing delay: {}ms for {} characters", 
+                                     delay, response.length());
+                        std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                        
+                        // Reacquire pointers after delay
+                        botPtr = ObjectAccessor::FindPlayer(ObjectGuid(botGuid));
+                        if (!botPtr) return;
+                        botAI = PlayerbotsMgr::instance().GetPlayerbotAI(botPtr);
+                        if (!botAI) return;
+                    }
+                    
+                    // Guild-based random chatter goes to guild chat
+                    if (isGuildComment && botPtr->GetGuild())
+                    {
+                        // Check if guild chat is disabled
+                        if (g_DisableForGuild)
+                        {
+                            if (g_DebugEnabled)
+                                LOG_INFO("server.loading", "[Ollama Chat] Guild random chatter skipped (guild channels disabled)");
+                            return;
+                        }
+                        
+                        // Verify there are still real players in the guild
                         bool hasRealPlayerInGuild = false;
                         Guild* guild = botPtr->GetGuild();
                         for (auto const& pair : ObjectAccessor::GetPlayers())
@@ -851,10 +761,8 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                             Player* player = pair.second;
                             if (!player || !player->IsInWorld())
                                 continue;
-                                
-                            if (sPlayerbotsMgr->GetPlayerbotAI(player))
+                            if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
                                 continue;
-                                
                             if (player->GetGuild() && player->GetGuild()->GetId() == guild->GetId())
                             {
                                 hasRealPlayerInGuild = true;
@@ -864,26 +772,162 @@ void OllamaBotRandomChatter::HandleRandomChatter()
                         
                         if (hasRealPlayerInGuild)
                         {
-                            // Guilded bots only speak in /guild
                             if (g_DebugEnabled)
-                                LOG_INFO("server.loading", "[Ollama Chat] Bot Random Chatter Guild: {}", response);
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot Guild-Based Random Chatter: {}", response);
                             botAI->SayToGuild(response);
+                            ProcessBotChatMessage(botPtr, response, SRC_GUILD_LOCAL, nullptr);
+                        }
+                        else if (g_DebugEnabled)
+                        {
+                            LOG_INFO("server.loading", "[Ollama Chat] Bot {} skipping guild random chatter (no real players in guild anymore)", botPtr->GetName());
                         }
                     }
-                    else {
-                        std::vector<std::string> channels = {"General", "Say"};
+                    else if (botPtr->GetGroup())
+                    {
+                        // Check if party chat is disabled
+                        if (g_DisableForParty)
+                        {
+                            if (g_DebugEnabled)
+                                LOG_INFO("server.loading", "[Ollama Chat] Party random chatter skipped (party channels disabled)");
+                            return;
+                        }
+                        
+                        if (g_DebugEnabled)
+                            LOG_INFO("server.loading", "[Ollama Chat] Bot Random Chatter Party: {}", response);
+                        botAI->SayToParty(response);
+                        ProcessBotChatMessage(botPtr, response, SRC_PARTY_LOCAL, nullptr);
+                    }
+                    else
+                    {
+                        // For bots not in a party, check if any real player is within Say distance
+                        bool realPlayerInSayDistance = false;
+                        if (botPtr->IsInWorld())
+                        {
+                            for (auto const& pair : ObjectAccessor::GetPlayers())
+                            {
+                                Player* player = pair.second;
+                                if (!player || !player->IsInWorld())
+                                    continue;
+                                    
+                                if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
+                                    continue;
+                                    
+                                if (botPtr->GetDistance(player) <= g_SayDistance)
+                                {
+                                    realPlayerInSayDistance = true;
+                                    break;
+                                }
+                            }
+                        }
+                        
+                        // Build channel list - only include channels with real players
+                        std::vector<std::string> channels;
+                        
+                        // Check if any real player is in the General channel (same zone and faction)
+                        bool realPlayerInGeneral = false;
+                        if (!g_DisableForCustomChannels)
+                        {
+                            for (auto const& pair : ObjectAccessor::GetPlayers())
+                            {
+                                Player* player = pair.second;
+                                if (!player || !player->IsInWorld())
+                                    continue;
+                                if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
+                                    continue;
+                                // General channel is faction and zone specific
+                                if (player->GetTeamId() == botPtr->GetTeamId() && 
+                                    player->GetZoneId() == botPtr->GetZoneId())
+                                {
+                                    realPlayerInGeneral = true;
+                                    break;
+                                }
+                            }
+                            
+                            if (realPlayerInGeneral)
+                            {
+                                channels.push_back("General");
+                                if (g_DebugEnabled)
+                                    LOG_INFO("server.loading", "[Ollama Chat] Bot {} adding General to random chatter options (real player in channel)", botPtr->GetName());
+                            }
+                            else if (g_DebugEnabled)
+                            {
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} NOT adding General to random chatter (no real player in channel)", botPtr->GetName());
+                            }
+                        }
+                        
+                        // Only add Say if not disabled and real player is close enough
+                        if (!g_DisableForSayYell && realPlayerInSayDistance)
+                        {
+                            channels.push_back("Say");
+                            if (g_DebugEnabled)
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} adding Say to random chatter options (real player within {} yards)", botPtr->GetName(), g_SayDistance);
+                        }
+                        else if (g_DebugEnabled)
+                        {
+                            if (g_DisableForSayYell)
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} NOT adding Say to random chatter (Say/Yell disabled)", botPtr->GetName());
+                            else
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} NOT adding Say to random chatter (no real player within {} yards)", botPtr->GetName(), g_SayDistance);
+                        }
+                        
+                        // If no channels are available, skip random chatter
+                        if (channels.empty())
+                        {
+                            if (g_DebugEnabled)
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} skipping random chatter (all available channels disabled)", botPtr->GetName());
+                            return;
+                        }
+                        
+                        // Pick random channel
                         std::random_device rd;
                         std::mt19937 gen(rd());
                         std::uniform_int_distribution<size_t> dist(0, channels.size() - 1);
                         std::string selectedChannel = channels[dist(gen)];
+                        
                         if (selectedChannel == "Say") {
                             if (g_DebugEnabled)
-                                LOG_INFO("server.loading", "[Ollama Chat] Bot Random Chatter Say: {}", response);
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} Random Chatter Say (real player within {} yards): {}", botPtr->GetName(), g_SayDistance, response);
                             botAI->Say(response);
+                            ProcessBotChatMessage(botPtr, response, SRC_SAY_LOCAL, nullptr);
                         } else if (selectedChannel == "General") {
                             if (g_DebugEnabled)
-                                LOG_INFO("server.loading", "[Ollama Chat] Bot Random Chatter General: {}", response);
-                            botAI->SayToChannel(response, ChatChannelId::GENERAL);
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} Random Chatter General: {}", botPtr->GetName(), response);
+                            
+                            // Look up the General channel BEFORE sending
+                            Channel* generalChannel = nullptr;
+                            ChannelMgr* cMgr = ChannelMgr::forTeam(botPtr->GetTeamId());
+                            if (cMgr)
+                            {
+                                generalChannel = cMgr->GetChannel("General", botPtr);
+                            }
+                            
+                            // Use playerbots' SayToChannel method - it handles channel lookup internally
+                            bool sent = botAI->SayToChannel(response, ChatChannelId::GENERAL);
+                            if (g_DebugEnabled)
+                                LOG_INFO("server.loading", "[Ollama Chat] Bot {} SayToChannel result: {}", botPtr->GetName(), sent ? "success" : "failed, using Say fallback");
+                            
+                            if (sent && generalChannel)
+                            {
+                                ProcessBotChatMessage(botPtr, response, SRC_GENERAL_LOCAL, generalChannel);
+                            }
+                            else if (sent && !generalChannel && g_DebugEnabled)
+                            {
+                                LOG_ERROR("server.loading", "[Ollama Chat] Bot {} sent to General but could not find channel for triggering replies", botPtr->GetName());
+                            }
+                            
+                            if (!sent)
+                            {
+                                // Fallback to Say if channel message failed (and real player is close enough)
+                                if (realPlayerInSayDistance)
+                                {
+                                    botAI->Say(response);
+                                    ProcessBotChatMessage(botPtr, response, SRC_SAY_LOCAL, nullptr);
+                                }
+                                else if (g_DebugEnabled)
+                                {
+                                    LOG_INFO("server.loading", "[Ollama Chat] Bot {} cannot send to General and no real player in Say range, message lost", botPtr->GetName());
+                                }
+                            }
                         }
                     }
                 } catch (const std::exception& e) {

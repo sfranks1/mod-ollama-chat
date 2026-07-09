@@ -20,8 +20,16 @@ float      g_EventChatterRealPlayerDistance = 40.0f;
 // --------------------------------------------
 // Bot/Player Chatter Probability & Limits
 // --------------------------------------------
-uint32_t   g_PlayerReplyChance = 90;
-uint32_t   g_BotReplyChance    = 10;
+// Per-channel-type reply chances
+uint32_t   g_PlayerReplyChance_Say     = 90;
+uint32_t   g_BotReplyChance_Say        = 10;
+uint32_t   g_PlayerReplyChance_Channel = 50;
+uint32_t   g_BotReplyChance_Channel    = 5;
+uint32_t   g_PlayerReplyChance_Party   = 90;
+uint32_t   g_BotReplyChance_Party      = 10;
+uint32_t   g_PlayerReplyChance_Guild   = 70;
+uint32_t   g_BotReplyChance_Guild      = 5;
+
 uint32_t   g_MaxBotsToPick     = 2;
 uint32_t   g_RandomChatterBotCommentChance   = 5;
 uint32_t   g_RandomChatterMaxBotsPerPlayer   = 2;
@@ -58,6 +66,7 @@ bool        g_DisableRepliesInCombat          = true;
 bool        g_EnableRandomChatter             = true;
 bool        g_EnableEventChatter              = true;
 bool        g_EnableRPPersonalities           = false;
+bool        g_EnableWhisperReplies            = false;
 bool        g_DebugEnabled                    = false;
 bool        g_DebugShowFullPrompt             = false;
 
@@ -82,6 +91,8 @@ uint32_t    g_ConversationHistorySaveInterval = 10;
 // Prompt Templates
 // --------------------------------------------
 std::string g_RandomChatterPromptTemplate;
+std::vector<std::string> g_RandomChatterPromptVariations;
+std::vector<std::string> g_RandomChatterQuestionVariations;
 std::string g_EventChatterPromptTemplate;
 std::string g_ChatPromptTemplate;
 std::string g_ChatExtraInfoTemplate;
@@ -254,18 +265,19 @@ int g_GuildEventTypeDungeonComplete_Chance = 0;
 uint32_t g_EventCooldownTime = 10;
 
 // --------------------------------------------
-// Party Restriction Settings
+// Channel Disable Settings
 // --------------------------------------------
-bool g_RestrictBotsToPartyMembers = false;
+bool g_DisableForCustomChannels = false;
+bool g_DisableForSayYell = false;
+bool g_DisableForGuild = false;
+bool g_DisableForParty = false;
 
 // --------------------------------------------
-// Timing
+// Typing Simulation Settings
 // --------------------------------------------
-// settings to control how fast the bot can respond
-bool     g_EnableResponseDelay = false;         //New feature so default to off
-uint32_t g_MinResponseTimeMs = 1000;            // minimum response time in milliseconds
-uint32_t g_MaxResponseTimeMs = 15000;            // maximum response time in milliseconds
-float    g_ResponseWeightedByMessageLength = 0.5f; // 0.0 = no weighting, completely random, 1.0 = fully weighted by message length, not random
+bool g_EnableTypingSimulation = false;
+uint32_t g_TypingSimulationBaseDelay = 1000;     // 1000ms base delay
+uint32_t g_TypingSimulationDelayPerChar = 250;   // 250ms per character (4 chars/sec)
 
 //Failure Handling
 uint32_t g_MaxFailures = 3;                  // Maximum number of consecutive API call failures before disabling the bot temporarily
@@ -364,8 +376,17 @@ void LoadOllamaChatConfig()
 {
     g_SayDistance                     = sConfigMgr->GetOption<float>("OllamaChat.SayDistance", 30.0f);
     g_YellDistance                    = sConfigMgr->GetOption<float>("OllamaChat.YellDistance", 100.0f);
-    g_PlayerReplyChance               = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance", 90);
-    g_BotReplyChance                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance", 10);
+    
+    // Load per-channel-type reply chances
+    g_PlayerReplyChance_Say           = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Say", 90);
+    g_BotReplyChance_Say              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Say", 10);
+    g_PlayerReplyChance_Channel       = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Channel", 50);
+    g_BotReplyChance_Channel          = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Channel", 5);
+    g_PlayerReplyChance_Party         = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Party", 90);
+    g_BotReplyChance_Party            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Party", 10);
+    g_PlayerReplyChance_Guild         = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Guild", 70);
+    g_BotReplyChance_Guild            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Guild", 5);
+    
     g_MaxBotsToPick                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxBotsToPick", 2);
     g_OllamaUrl                       = sConfigMgr->GetOption<std::string>("OllamaChat.Url", "http://localhost:11434/api/generate");
     g_OllamaModel                     = sConfigMgr->GetOption<std::string>("OllamaChat.Model", "llama3.2:1b");
@@ -386,6 +407,7 @@ void LoadOllamaChatConfig()
     g_DisableRepliesInCombat          = sConfigMgr->GetOption<bool>("OllamaChat.DisableRepliesInCombat", true);
     g_EnableRandomChatter             = sConfigMgr->GetOption<bool>("OllamaChat.EnableRandomChatter", true);
     g_EnableEventChatter              = sConfigMgr->GetOption<bool>("OllamaChat.EnableEventChatter", true);
+    g_EnableWhisperReplies            = sConfigMgr->GetOption<bool>("OllamaChat.EnableWhisperReplies", false);
 
     g_DebugEnabled                    = sConfigMgr->GetOption<bool>("OllamaChat.DebugEnabled", false);
     g_DebugShowFullPrompt             = sConfigMgr->GetOption<bool>("OllamaChat.DebugShowFullPrompt", false);
@@ -407,6 +429,38 @@ void LoadOllamaChatConfig()
     g_EnableRPPersonalities           = sConfigMgr->GetOption<bool>("OllamaChat.EnableRPPersonalities", false);
 
     g_RandomChatterPromptTemplate     = sConfigMgr->GetOption<std::string>("OllamaChat.RandomChatterPromptTemplate", "");
+
+    // Load random chatter prompt variations
+    std::string variationsStr = sConfigMgr->GetOption<std::string>("OllamaChat.RandomChatterPromptVariations", "");
+    g_RandomChatterPromptVariations.clear();
+    if (!variationsStr.empty())
+    {
+        std::stringstream ss(variationsStr);
+        std::string variation;
+        while (std::getline(ss, variation, '|'))
+        {
+            if (!variation.empty())
+            {
+                g_RandomChatterPromptVariations.push_back(variation);
+            }
+        }
+    }
+
+    // Load random chatter question variations
+    std::string questionsStr = sConfigMgr->GetOption<std::string>("OllamaChat.RandomChatterQuestionVariations", "");
+    g_RandomChatterQuestionVariations.clear();
+    if (!questionsStr.empty())
+    {
+        std::stringstream ss(questionsStr);
+        std::string question;
+        while (std::getline(ss, question, '|'))
+        {
+            if (!question.empty())
+            {
+                g_RandomChatterQuestionVariations.push_back(question);
+            }
+        }
+    }
 
     g_EventChatterPromptTemplate     = sConfigMgr->GetOption<std::string>("OllamaChat.EventChatterPromptTemplate", "");
 
@@ -444,6 +498,11 @@ void LoadOllamaChatConfig()
     g_RAGPromptTemplate               = sConfigMgr->GetOption<std::string>("OllamaChat.RAGPromptTemplate", "RELEVANT INFORMATION:\n{rag_info}\nUse this information to provide accurate and detailed responses when applicable.");
 
     g_ThinkModeEnableForModule        = sConfigMgr->GetOption<bool>("OllamaChat.ThinkModeEnableForModule", false);
+
+    // Typing Simulation
+    g_EnableTypingSimulation          = sConfigMgr->GetOption<bool>("OllamaChat.EnableTypingSimulation", false);
+    g_TypingSimulationBaseDelay       = sConfigMgr->GetOption<uint32_t>("OllamaChat.TypingSimulationBaseDelay", 1000);
+    g_TypingSimulationDelayPerChar    = sConfigMgr->GetOption<uint32_t>("OllamaChat.TypingSimulationDelayPerChar", 250);
 
     g_EventTypeDefeated           = sConfigMgr->GetOption<std::string>("OllamaChat.EventTypeDefeated", "");
     g_EventTypeDefeatedPlayer     = sConfigMgr->GetOption<std::string>("OllamaChat.EventTypeDefeatedPlayer", "");
@@ -571,28 +630,27 @@ void LoadOllamaChatConfig()
     // Cooldown time for events
     g_EventCooldownTime = sConfigMgr->GetOption<uint32_t>("OllamaChat.EventCooldownTime", 10);
 
-    // Party restriction settings
-    g_RestrictBotsToPartyMembers = sConfigMgr->GetOption<bool>("OllamaChat.RestrictBotsToPartyMembers", false);
-
-    /*
-    Time settings to control bot response speed
-    */
-    g_EnableResponseDelay = sConfigMgr->GetOption<bool>("OllamaChat.EnableResponseDelay", false);
-    g_MinResponseTimeMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.MinResponseTimeMs", 1000);
-    g_MaxResponseTimeMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxResponseTimeMs", 15000);
-    g_ResponseWeightedByMessageLength = sConfigMgr->GetOption<float>("OllamaChat.ResponseWeightedByMessageLength", 0.5f);
+    // Channel disable settings
+    g_DisableForCustomChannels = sConfigMgr->GetOption<bool>("OllamaChat.DisableForCustomChannels", false);
+    g_DisableForSayYell = sConfigMgr->GetOption<bool>("OllamaChat.DisableForSayYell", false);
+    g_DisableForGuild = sConfigMgr->GetOption<bool>("OllamaChat.DisableForGuild", false);
+    g_DisableForParty = sConfigMgr->GetOption<bool>("OllamaChat.DisableForParty", false);
 
     // Failure handling
     g_MaxFailures = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxFailures", 3);
     g_FailurePauseDurationMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.FailurePauseDurationMs", 50); // Default to 50 ms
 
     LOG_INFO("server.loading",
-             "[Ollama Chat] Config loaded: Enabled = {}, SayDistance = {}, YellDistance = {}, EnableResponseDelay = {}, "
-             "PlayerReplyChance = {}%, BotReplyChance = {}%, MaxBotsToPick = {}, "
+             "[Ollama Chat] Config loaded: Enabled = {}, SayDistance = {}, YellDistance = {}, "
+             "Reply Chances - Say: P{}%/B{}%, Channel: P{}%/B{}%, Party: P{}%/B{}%, Guild: P{}%/B{}%, MaxBotsToPick = {}, "
              "Url = {}, Model = {}, MaxConcurrentQueries = {}, EnableRandomChatter = {}, MinRandInt = {}, MaxRandInt = {}, RandomChatterRealPlayerDistance = {}, "
              "RandomChatterBotCommentChance = {}. MaxConcurrentQueries = {}. Extra blacklist commands: {}",
-             g_Enable, g_SayDistance, g_YellDistance, g_EnableResponseDelay,
-             g_PlayerReplyChance, g_BotReplyChance, g_MaxBotsToPick,
+             g_Enable, g_SayDistance, g_YellDistance,
+             g_PlayerReplyChance_Say, g_BotReplyChance_Say,
+             g_PlayerReplyChance_Channel, g_BotReplyChance_Channel,
+             g_PlayerReplyChance_Party, g_BotReplyChance_Party,
+             g_PlayerReplyChance_Guild, g_BotReplyChance_Guild,
+             g_MaxBotsToPick,
              g_OllamaUrl, g_OllamaModel, g_MaxConcurrentQueries,
              g_EnableRandomChatter, g_MinRandomInterval, g_MaxRandomInterval, g_RandomChatterRealPlayerDistance,
              g_RandomChatterBotCommentChance, g_MaxConcurrentQueries, extraBlacklist);

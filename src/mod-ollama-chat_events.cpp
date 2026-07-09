@@ -10,6 +10,8 @@
 #include "Guild.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotMgr.h"
+#include "ChannelMgr.h"
+#include "Channel.h"
 #include "AiFactory.h"
 #include "SpellMgr.h"
 #include "AchievementMgr.h"
@@ -24,46 +26,6 @@
 static OllamaBotEventChatter eventChatter;
 static std::unordered_map<Player*, std::chrono::steady_clock::time_point> botEventCooldowns;
 
-// Helper function to check if a bot is allowed to respond in restricted mode
-static bool IsBotAllowedForRestrictedMode(Player* bot, Player* source)
-{
-    if (!g_RestrictBotsToPartyMembers)
-        return true;
-        
-    if (!bot || !source)
-        return false;
-        
-    // Get groups for both bot and source
-    Group* botGroup = bot->GetGroup();
-    Group* sourceGroup = source->GetGroup();
-    
-    // Both must be in a group
-    if (!botGroup || !sourceGroup)
-        return false;
-        
-    // Must be the same group
-    if (botGroup != sourceGroup)
-        return false;
-        
-    // Group must not be a raid (battleground raids are allowed)
-    if (botGroup->isRaidGroup() && !botGroup->isBGGroup())
-        return false;
-        
-    // At least one real player must be in the group
-    bool hasRealPlayer = false;
-    for (GroupReference* ref = botGroup->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* member = ref->GetSource();
-        if (member && !sPlayerbotsMgr->GetPlayerbotAI(member))
-        {
-            hasRealPlayer = true;
-            break;
-        }
-    }
-    
-    return hasRealPlayer;
-}
-
 void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, std::string detail)
 {
     if (!g_Enable || !g_EnableEventChatter)
@@ -74,7 +36,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
        return;
     }
 
-    bool isSourceBot = sPlayerbotsMgr->GetPlayerbotAI(source) != nullptr;
+    bool isSourceBot = PlayerbotsMgr::instance().GetPlayerbotAI(source) != nullptr;
     bool hasNearbyRealPlayer = false;
     bool isGuildEvent = false;
 
@@ -99,7 +61,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
                 Player* player = pair.second;
                 if (!player || !player->IsInWorld())
                     continue;
-                if (sPlayerbotsMgr->GetPlayerbotAI(player))
+                if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
                     continue;
                 if (player->GetGuild() && player->GetGuild()->GetId() == guild->GetId()) {
                     isGuildEvent = true;
@@ -116,7 +78,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
         if (player == source)
             continue;
 
-        if (!sPlayerbotsMgr->GetPlayerbotAI(player) && player->IsWithinDist(source, g_EventChatterRealPlayerDistance, false))
+        if (!PlayerbotsMgr::instance().GetPlayerbotAI(player) && player->IsWithinDist(source, g_EventChatterRealPlayerDistance, false))
         {
             hasNearbyRealPlayer = true;
             break;
@@ -150,7 +112,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
             if (!player || !player->IsInWorld())
                 continue;
                 
-            PlayerbotAI* ai = sPlayerbotsMgr->GetPlayerbotAI(player);
+            PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(player);
             if (!ai)
                 continue;
                 
@@ -165,7 +127,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
                 if (!guildPlayer || !guildPlayer->IsInWorld())
                     continue;
                     
-                if (sPlayerbotsMgr->GetPlayerbotAI(guildPlayer))
+                if (PlayerbotsMgr::instance().GetPlayerbotAI(guildPlayer))
                     continue;
                     
                 if (guildPlayer->GetGuild() && guildPlayer->GetGuild()->GetId() == guild->GetId())
@@ -197,12 +159,6 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
     auto now = std::chrono::steady_clock::now();
     for (auto it = candidateBots.begin(); it != candidateBots.end(); ) {
         Player* bot = *it;
-        
-        // Apply party restriction only for real player events
-        if (!isSourceBot && !IsBotAllowedForRestrictedMode(bot, source)) {
-            it = candidateBots.erase(it);
-            continue;
-        }
         
         auto lastEventTime = botEventCooldowns[bot]; // Track last event time for any event
         if (std::chrono::duration_cast<std::chrono::seconds>(now - lastEventTime).count() < g_EventCooldownTime) {
@@ -279,7 +235,7 @@ void OllamaBotEventChatter::DispatchGameEvent(Player* source, std::string type, 
 
     for (Player* bot : candidateBots)
     {
-        PlayerbotAI* ai = sPlayerbotsMgr->GetPlayerbotAI(bot);
+        PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
         if (!ai) {
             if (g_DebugEnabled)
                 LOG_INFO("server.loading", "[OllamaChat] Skipping {} - not a bot", bot->GetName());
@@ -346,20 +302,111 @@ void OllamaBotEventChatter::QueueEvent(Player* bot, std::string type, std::strin
             if (prompt.empty()) return;
 
             std::string response = QueryOllamaAPI(prompt);
-            if (response.empty()) return;
+            if (response.empty())
+            {
+                if (g_DebugEnabled)
+                    LOG_INFO("server.loading", "[OllamaChat] Bot {} skipped event response due to API error", botPtr->GetName());
+                return;
+            }
 
             // reacquire pointers before use
             botPtr = ObjectAccessor::FindPlayer(ObjectGuid(botGuid));
             if (!botPtr) return;
-            PlayerbotAI* botAI = sPlayerbotsMgr->GetPlayerbotAI(botPtr);
+            PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(botPtr);
             if (!botAI) return;
 
+            // Simulate typing delay if enabled
+            if (g_EnableTypingSimulation)
+            {
+                uint32_t delay = g_TypingSimulationBaseDelay + (response.length() * g_TypingSimulationDelayPerChar);
+                if (g_DebugEnabled)
+                    LOG_INFO("server.loading", "[OllamaChat] Bot {} simulating typing delay: {}ms for {} characters", 
+                             botPtr->GetName(), delay, response.length());
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                
+                // Reacquire pointers after delay
+                botPtr = ObjectAccessor::FindPlayer(ObjectGuid(botGuid));
+                if (!botPtr) return;
+                botAI = PlayerbotsMgr::instance().GetPlayerbotAI(botPtr);
+                if (!botAI) return;
+            }
+
+            // Route response to random appropriate channel
             if (isGuildEvent && botPtr->GetGuild())
+            {
+                // Check if guild chat is disabled
+                if (g_DisableForGuild)
+                {
+                    if (g_DebugEnabled)
+                        LOG_INFO("server.loading", "[Ollama Chat] Guild event chatter skipped (guild channels disabled)");
+                    return;
+                }
+                
                 botAI->SayToGuild(response);
+            }
             else if (botPtr->GetGroup())
+            {
+                // Check if party chat is disabled
+                if (g_DisableForParty)
+                {
+                    if (g_DebugEnabled)
+                        LOG_INFO("server.loading", "[Ollama Chat] Party event chatter skipped (party channels disabled)");
+                    return;
+                }
+                
                 botAI->SayToParty(response);
+            }
             else
-                botAI->Say(response);
+            {
+                // For solo bots, randomly pick between Say and General channel
+                std::vector<std::string> channels;
+                
+                // Only add General if custom channels are not disabled
+                if (!g_DisableForCustomChannels)
+                {
+                    channels.push_back("General");
+                }
+                
+                // Only add Say if not disabled
+                if (!g_DisableForSayYell)
+                {
+                    channels.push_back("Say");
+                }
+                
+                // If no channels are available, skip event chatter
+                if (channels.empty())
+                {
+                    if (g_DebugEnabled)
+                        LOG_INFO("server.loading", "[Ollama Chat] Bot {} skipping event chatter (all available channels disabled)", botPtr->GetName());
+                    return;
+                }
+                
+                std::random_device rd;
+                std::mt19937 gen(rd());
+                std::uniform_int_distribution<size_t> dist(0, channels.size() - 1);
+                std::string selectedChannel = channels[dist(gen)];
+                
+                if (selectedChannel == "Say")
+                {
+                    if (g_DebugEnabled)
+                        LOG_INFO("server.loading", "[Ollama Chat] Bot Event Chatter Say: {}", response);
+                    botAI->Say(response);
+                }
+                else if (selectedChannel == "General")
+                {
+                    if (g_DebugEnabled)
+                        LOG_INFO("server.loading", "[Ollama Chat] Bot Event Chatter General: {}", response);
+                    
+                    // Use playerbots' SayToChannel method if available, otherwise use direct channel access
+                    if (!botAI->SayToChannel(response, ChatChannelId::GENERAL))
+                    {
+                        // Fallback to Say if channel message failed
+                        if (g_DebugEnabled)
+                            LOG_INFO("server.loading", "[Ollama Chat] Failed to send to General channel, falling back to Say");
+                        botAI->Say(response);
+                    }
+                }
+            }
         }
         catch (const std::exception& e)
         {
@@ -373,7 +420,7 @@ std::string OllamaBotEventChatter::BuildPrompt(Player* bot, std::string promptTe
 {
     if (!bot) return "";
 
-    PlayerbotAI* ai = sPlayerbotsMgr->GetPlayerbotAI(bot);
+    PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
     if (!ai) return "";
 
     std::string personality = GetBotPersonality(bot);
@@ -600,7 +647,7 @@ void ChatOnAchievement::OnPlayerCompleteAchievement(Player* player, AchievementE
     // Guild-specific achievement event for real players only
     if (player->GetGuild() && g_EnableGuildEventChatter && !g_GuildEventTypeGuildAchievement.empty())
     {
-        if (!sPlayerbotsMgr->GetPlayerbotAI(player)) // Only real players
+        if (!PlayerbotsMgr::instance().GetPlayerbotAI(player)) // Only real players
             eventChatter.DispatchGameEvent(player, g_GuildEventTypeGuildAchievement, achievement->name[0]);
     }
 }
@@ -660,7 +707,7 @@ void ChatOnGuildMemberChange::OnGuildMemberLogin(Player* player, Guild* guild)
 {
     if (!player || !guild || !g_EnableGuildEventChatter)
         return;
-    if (sPlayerbotsMgr->GetPlayerbotAI(player))
+    if (PlayerbotsMgr::instance().GetPlayerbotAI(player))
         return; // Only real players
     if (!g_GuildEventTypeGuildLogin.empty())
         eventChatter.DispatchGameEvent(player, g_GuildEventTypeGuildLogin, guild->GetName());
