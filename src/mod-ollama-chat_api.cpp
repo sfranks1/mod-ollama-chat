@@ -11,6 +11,11 @@
 #include <queue>
 #include <future>
 
+//initialize failure counter
+std::atomic<uint32_t> g_ConsecutiveFailures(0);
+std::atomic<bool> g_FailurePause(false);
+std::chrono::steady_clock::time_point g_FailureTimer = std::chrono::steady_clock::now();
+
 std::string ExtractTextBetweenDoubleQuotes(const std::string& response)
 {
     size_t first = response.find('"');
@@ -24,9 +29,41 @@ std::string ExtractTextBetweenDoubleQuotes(const std::string& response)
 // Function to perform the API call.
 std::string QueryOllamaAPI(const std::string& prompt)
 {
+
+    //Pause handling, skip API call if in pause state to prevent failure feedback loop between bots
+    if (g_FailurePause.load())
+    {
+        //check if pause time has elapsed
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_FailureTimer).count();
+        if (elapsed >= g_FailurePauseDurationMs)
+        {
+            //Reset failure counter and unpause
+            g_ConsecutiveFailures.store(0);
+            g_FailurePause.store(false);
+            if(g_DebugEnabled)
+            {
+                LOG_INFO("server.loading", "[Ollama Chat] Resuming API calls after failure pause.");
+            }
+        }
+        else
+        {
+            if(g_DebugEnabled)
+            {
+                LOG_INFO("server.loading", "[Ollama Chat] API calls are currently paused due to previous failures.");
+            }
+            return "";
+        }
+    }
+    
+
     // Initialize our custom HTTP client
     static OllamaHttpClient httpClient;
-    
+    //Track response time so we don't double up on delay
+    uint32_t startTimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+    ).count();
+
     if (!httpClient.IsAvailable())
     {
         LOG_ERROR("server.loading", "[OllamaChat] ERROR: HTTP client not available. Check if Ollama service is running and accessible.");
@@ -132,90 +169,172 @@ std::string QueryOllamaAPI(const std::string& prompt)
         requestData["hidethinking"] = true;
     }
 
-    std::string requestDataStr = requestData.dump();
-
-    // Make HTTP POST request using our custom client
-    std::string responseBuffer = httpClient.Post(url, requestDataStr);
-
-    if (responseBuffer.empty())
+    //Add logic to retry with backup model if primary fails
+    int retryCount = 0;
+    int maxRetries = 1;
+    bool success = false;
+    bool useBackupModel = false;
+    if(g_OllamaModelBackup.empty())
     {
-        LOG_ERROR("server.loading", "[OllamaChat] ERROR: Failed to reach Ollama API at {}. Check URL configuration and network connectivity.", url);
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("server.loading", "[OllamaChat] Debug: Empty response buffer from HTTP client. Model: {}", model);
-        }
-        return "";
+        //No backup model specified, skip retries
+        maxRetries = 0;
     }
 
-    std::stringstream ss(responseBuffer);
+    std::string requestDataStr;
+    std::string responseBuffer;
+    std::stringstream ss;
     std::string line;
     std::ostringstream extractedResponse;
-
-    try
+    std::string errMsg = "";
+    std::string botReply;
+    while(retryCount <= maxRetries && !success)
     {
-        while (std::getline(ss, line))
+        success = true;
+        //On retry, switch to backup model
+        if (retryCount == 1)
         {
-            if (line.empty() || std::all_of(line.begin(), line.end(), isspace))
-                continue;
-
-            nlohmann::json jsonResponse = nlohmann::json::parse(line);
-
-            if (jsonResponse.contains("response") && !jsonResponse["response"].get<std::string>().empty())
-            {
-                extractedResponse << jsonResponse["response"].get<std::string>();
-            }
-        }
-    }
-    catch (const std::exception& e)
-    {
-        LOG_ERROR("server.loading", "[OllamaChat] ERROR: JSON parsing failed. Exception: {}", e.what());
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("server.loading", "[OllamaChat] Debug: Response buffer content: {}", responseBuffer);
-        }
-        return "";
-    }
-
-    std::string botReply = extractedResponse.str();
-
-    botReply = ExtractTextBetweenDoubleQuotes(botReply);
-
-    // Check for unclosed think tags
-    if (botReply.find("<think>") != std::string::npos || botReply.find("</think>") != std::string::npos)
-    {
-        LOG_ERROR("server.loading", "[OllamaChat] ERROR: Unclosed <think> tags detected in response. This usually means the model's output was truncated.");
-        LOG_ERROR("server.loading", "[OllamaChat] SOLUTION: Set 'OllamaChat.ThinkModeEnableForModule = 1' in mod_ollama_chat.conf");
-        LOG_ERROR("server.loading", "[OllamaChat] SOLUTION: Set 'OllamaChat.NumPredict = 0' (unlimited tokens) in mod_ollama_chat.conf");
-        LOG_ERROR("server.loading", "[OllamaChat] SOLUTION: Set 'OllamaChat.NumCtx = 0' (model default context) in mod_ollama_chat.conf");
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("server.loading", "[OllamaChat] Debug: Partial response with think tags: {}", botReply);
-        }
-        return "";
-    }
-
-    if (botReply.empty())
-    {
-        LOG_ERROR("server.loading", "[OllamaChat] ERROR: Empty response extracted from API. Model may not have generated any output.");
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("server.loading", "[OllamaChat] Debug: Raw extracted response was empty.");
-        }
-        return "";
-    }
-
-    if(g_DebugEnabled)
-    {
-        LOG_INFO("server.loading", "[Ollama Chat] Parsed bot response: {}", botReply);
-
-        if (g_ThinkModeEnableForModule)
-        {
+            useBackupModel = true;
             if(g_DebugEnabled)
             {
-                LOG_INFO("server.loading", "[Ollama Chat] Bot used think.");
+                LOG_INFO("server.loading", "[Ollama Chat] Retrying with backup model: {}", g_OllamaModelBackup);
             }
         }
+
+        if (useBackupModel)
+        {
+            requestData["model"] = g_OllamaModelBackup;
+        }
+
+        requestDataStr = requestData.dump();
+
+        // Make HTTP POST request using our custom client
+        responseBuffer = httpClient.Post(url, requestDataStr);
+
+        //If no response, then fail
+        if (responseBuffer.empty())
+        {
+            //Add a failure counter here to prevent infinite retries between bots
+            if (++g_ConsecutiveFailures >= g_MaxFailures)
+            {
+                if(g_DebugEnabled)
+                {
+                    LOG_INFO("server.loading", "[Ollama Chat] Maximum consecutive failures reached ({}). Disabling bot temporarily.", g_MaxFailures);
+                }
+                // Turn on failure pause
+                g_FailurePause.store(true);
+                // Start failure timer
+                g_FailureTimer = std::chrono::steady_clock::now();
+                // return empty so that it is not put into the chat triggering more replies
+                return "";
+            }
+
+            if(g_DebugEnabled)
+            {
+                LOG_INFO("server.loading", "[Ollama Chat] Failed to reach Ollama AI.");
+            }
+            success = false;
+            errMsg = "Failed to reach Ollama AI.";
+        }
+        
+        if(success)
+        {
+            ss = std::stringstream(responseBuffer);
+            
+            try
+            {
+                while (std::getline(ss, line))
+                {
+                    if (line.empty() || std::all_of(line.begin(), line.end(), isspace))
+                        continue;
+
+                    nlohmann::json jsonResponse = nlohmann::json::parse(line);
+
+                    if (jsonResponse.contains("response") && !jsonResponse["response"].get<std::string>().empty())
+                    {
+                        extractedResponse << jsonResponse["response"].get<std::string>();
+                    } 
+                    else if(jsonResponse.contains("error"))
+                    {
+                        if(g_DebugEnabled)
+                        {
+                            LOG_INFO("server.loading", "[Ollama Chat] API Error: {}", jsonResponse["error"].get<std::string>());
+                        }
+                        success = false;
+                        errMsg = "Ollama AI returned error.";
+                    }
+                }
+            }
+            catch (const std::exception& e)
+            {
+                if(g_DebugEnabled)
+                {
+                    LOG_INFO("server.loading",
+                            "[Ollama Chat] JSON Parsing Error: {}",
+                            e.what());
+                }
+                success = false;
+                errMsg = "Error processing response.";
+            }
+        }
+
+        //If we haven't failed yet
+        if(success)
+        {
+            botReply = extractedResponse.str();
+
+            botReply = ExtractTextBetweenDoubleQuotes(botReply);
+
+            if (botReply.empty())
+            {
+                if(g_DebugEnabled)
+                {
+                    LOG_INFO("server.loading", "[Ollama Chat] No valid response extracted.");
+                }
+                errMsg = "I'm having trouble understanding.";
+                success = false;
+            }
+
+            if(g_DebugEnabled)
+            {
+                LOG_INFO("server.loading", "[Ollama Chat] Parsed bot response: {}", botReply);
+
+                if (g_ThinkModeEnableForModule)
+                {
+                    if(g_DebugEnabled)
+                    {
+                        LOG_INFO("server.loading", "[Ollama Chat] Bot used think.");
+                    }
+                }
+            }
+        }
+        //Another catch of the failure counter 
+        if(!success)
+        {
+            if (++g_ConsecutiveFailures >= g_MaxFailures)
+            {
+                if(g_DebugEnabled)
+                {
+                    LOG_INFO("server.loading", "[Ollama Chat] Maximum consecutive failures reached ({}). Disabling bot temporarily.", g_MaxFailures);
+                }
+                // Turn on failure pause
+                g_FailurePause.store(true);
+                // Start failure timer
+                g_FailureTimer = std::chrono::steady_clock::now();
+                return "";
+            }
+
+            //If we hit the max retries return failure
+            if(retryCount >= maxRetries)
+            {
+                return errMsg;
+            }
+            retryCount++;
+        }
     }
+
+    //Reset failure counter on success
+    g_ConsecutiveFailures.store(0);
+
 
     return botReply;
 }

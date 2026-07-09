@@ -64,3 +64,5 @@ compile_commands.json
 Thumbs.db
 
 .vscode/
+data/sql/characters/updates/2025_05_31_01_personality_pack_realistic.sql
+data/sql/characters/updates/2025_05_31_02_personality_pack_wow_themed.sql

@@ -197,7 +197,7 @@ OllamaChat.MaxBotsToPick = 2
 #     Description: A comma-separated list of command prefixes that should be ignored by AI bots.
 #                  If a message starts with any of these prefixes, the bot will not respond.
 #     Default:     
-OllamaChat.BlacklistCommands = autogear,talents,reset botAI,summon,release,revive,leave,attack,follow,flee,stay,runaway,grind,disperse,give leader,spells,cast ,quests,accept,drop,talk,reset,ss ,trainer,rti,rtsc,do ,ll ,e ,ue ,nc ,open,destroy,s ,b ,bank,gb ,u ,co ,ELVUI_VERSIONCHK,Asked,DPSMate_,LibGroupTalents,BLT,oRA3,Skada,HealBot,hbComms,questie,pfQuest,DBMv4-Ver,BWVQ3,add,remove,reset ai,report,state,help,log,stats,tank,offtank,healer,cc ,damage,boost,passive,defensive,aggressive,stay,guard,free,follow,assist,pet,stance,formation,rpg,emote,cheer,applaud,drink,eat,dance,attackers,reset instances,home,zone,who ,pos ,tele,grind,loot,quest,trainer,travel,teleport,homebind,unfollow,invite,uninvite,join,leave,leader,ready,release,save,update,reset talents,gear,trade,mail,ah ,ahscan,ahbid,ahbuy,ahsell,ahcancel,bag,repair,vendor,train,spells,reset spells,learn,unlearn,cast,uncast,use ,move,go ,look,stop,turn,face,wait,party,followleader,stayleader,moveleader,info,distance,debug,reset path,reset state,reset all,reset dungeon,reset raid,zone info,LHC40,RECOUNT,GTFO_v,Altoholic,DS_,DataStore
+OllamaChat.BlacklistCommands = "autogear,talents,reset botAI,summon,release,revive,leave,attack,follow,flee,stay,runaway,grind,disperse,give leader,spells,cast ,quests,accept,drop,talk,reset,ss ,trainer,rti,rtsc,do ,ll ,e ,ue ,nc ,open,destroy,s ,b ,bank,gb ,u ,co ,ELVUI_VERSIONCHK,Asked,DPSMate_,LibGroupTalents,BLT,oRA3,Skada,HealBot,hbComms,questie,pfQuest,DBMv4-Ver,BWVQ3,add,remove,reset ai,report,state,help,log,stats,tank,offtank,healer,cc ,damage,boost,passive,defensive,aggressive,stay,guard,free,follow,assist,pet,stance,formation,rpg,emote,cheer,applaud,drink,eat,dance,attackers,reset instances,home,zone,who ,pos ,tele,grind,loot,quest,trainer,travel,teleport,homebind,unfollow,invite,uninvite,join,leave,leader,ready,release,save,update,reset talents,gear,trade,mail,ah ,ahscan,ahbid,ahbuy,ahsell,ahcancel,bag,repair,vendor,train,spells,reset spells,learn,unlearn,cast,uncast,use ,move,go ,look,stop,turn,face,wait,party,followleader,stayleader,moveleader,info,distance,debug,reset path,reset state,reset all,reset dungeon,reset raid,zone info,LHC40,RECOUNT,GTFO_v,Altoholic,DS_,DataStore"
 
 # OllamaChat.SayDistance
 #     Description: The maximum distance (in game units) a bot must be within to reply on a Say message.
@@ -689,21 +689,21 @@ OllamaChat.GuildChatterMaxBotsPerEvent = 2
 #     Placeholders: {member_name}
 #     Example: "I wonder what {member_name} is up to today."
 #     Default: (empty - no guild member comments)
-OllamaChat.GuildEnvCommentGuildMember = I wonder what {member_name} is up to today.|{member_name} is a solid guild member.|Haven't seen {member_name} around much lately.
+OllamaChat.GuildEnvCommentGuildMember = "I wonder what {member_name} is up to today.|{member_name} is a solid guild member.|Haven't seen {member_name} around much lately."
 
 # OllamaChat.GuildEnvCommentGuildRank
 #     Description: Templates for commenting on guild ranks. Pipe-separated (|) list.
 #     Placeholders: {guild_rank}
 #     Example: "Being a {guild_rank} has its perks."
 #     Default: (empty - no guild rank comments)
-OllamaChat.GuildEnvCommentGuildRank = Being a {guild_rank} has its perks.|The {guild_rank} rank comes with responsibilities.|I'm proud to be a {guild_rank} in this guild.
+OllamaChat.GuildEnvCommentGuildRank = "Being a {guild_rank} has its perks.|The {guild_rank} rank comes with responsibilities.|I'm proud to be a {guild_rank} in this guild."
 
 # OllamaChat.GuildEnvCommentGuildBank
 #     Description: Templates for commenting on guild bank status. Pipe-separated (|) list.
 #     Placeholders: {bank_gold}
 #     Example: "Guild bank has {bank_gold} gold saved up."
 #     Default: (empty - no guild bank comments)
-OllamaChat.GuildEnvCommentGuildBank = Guild bank has {bank_gold} gold saved up.|We should check what's in the guild bank.|{bank_gold} gold in the guild bank, not bad.|The guild bank could use some donations.
+OllamaChat.GuildEnvCommentGuildBank = "Guild bank has {bank_gold} gold saved up.|We should check what's in the guild bank.|{bank_gold} gold in the guild bank, not bad.|The guild bank could use some donations."
 
 # OllamaChat.GuildEnvCommentGuildMOTD
 #     Description: Templates for commenting on guild message of the day. Pipe-separated (|) list.
@@ -717,7 +717,7 @@ OllamaChat.GuildEnvCommentGuildMOTD = Guild MOTD says: {guild_motd}|Did everyone
 #     Placeholders: {guild_info}
 #     Example: "Our guild info reads: {guild_info}"
 #     Default: (empty - no guild info comments)
-OllamaChat.GuildEnvCommentGuildInfo = Our guild info reads: {guild_info}|Check out the guild info if you haven't: {guild_info}|The guild description says it all: {guild_info}
+OllamaChat.GuildEnvCommentGuildInfo = "Our guild info reads: {guild_info}|Check out the guild info if you haven't: {guild_info}|The guild description says it all: {guild_info}"
 
 # OllamaChat.GuildEnvCommentGuildOnlineMembers
 #     Description: Templates for commenting on online guild members. Pipe-separated (|) list.
@@ -734,31 +734,31 @@ OllamaChat.GuildEnvCommentGuildOnlineMembers = We have {online_count} out of {to
 #     Description: Templates for commenting on guild raid activity. Pipe-separated (|) list.
 #     Example: "Looking forward to the next guild raid!"
 #     Default: (empty - no raid comments)
-OllamaChat.GuildEnvCommentGuildRaid = Looking forward to the next guild raid!|Hope we get some good loot in the next raid.|Who's ready for raid night?
+OllamaChat.GuildEnvCommentGuildRaid = "Looking forward to the next guild raid!|Hope we get some good loot in the next raid.|Who's ready for raid night?"
 
 # OllamaChat.GuildEnvCommentGuildEndgame
 #     Description: Templates for commenting on endgame content. Pipe-separated (|) list.
 #     Example: "Endgame content is tough but fun."
 #     Default: (empty - no endgame comments)
-OllamaChat.GuildEnvCommentGuildEndgame = Endgame content is tough but fun.|We need more people for endgame runs.|Anyone up for some endgame challenges?
+OllamaChat.GuildEnvCommentGuildEndgame = "Endgame content is tough but fun.|We need more people for endgame runs.|Anyone up for some endgame challenges?"
 
 # OllamaChat.GuildEnvCommentGuildStrategy
 #     Description: Templates for discussing guild strategies. Pipe-separated (|) list.
 #     Example: "We should try a new strategy for the next boss."
 #     Default: (empty - no strategy comments)
-OllamaChat.GuildEnvCommentGuildStrategy = We should try a new strategy for the next boss.|Strategy is key to our success.|Let's discuss tactics for the next fight.
+OllamaChat.GuildEnvCommentGuildStrategy = "We should try a new strategy for the next boss.|Strategy is key to our success.|Let's discuss tactics for the next fight."
 
 # OllamaChat.GuildEnvCommentGuildGroup
 #     Description: Templates for group/quest/grind activity. Pipe-separated (|) list.
 #     Example: "Anyone want to group up for quests?"
 #     Default: (empty - no group comments)
-OllamaChat.GuildEnvCommentGuildGroup = Anyone want to group up for quests?|Grinding with guildies is more fun.|Let's form a group for dailies.
+OllamaChat.GuildEnvCommentGuildGroup = "Anyone want to group up for quests?|Grinding with guildies is more fun.|Let's form a group for dailies."
 
 # OllamaChat.GuildEnvCommentGuildPvP
 #     Description: Templates for guild PvP activity. Pipe-separated (|) list.
 #     Example: "Who's up for some PvP tonight?"
 #     Default: (empty - no PvP comments)
-OllamaChat.GuildEnvCommentGuildPvP = Who's up for some PvP tonight?|PvP with the guild is always intense.|Let's queue for some battlegrounds together.
+OllamaChat.GuildEnvCommentGuildPvP = "Who's up for some PvP tonight?|PvP with the guild is always intense.|Let's queue for some battlegrounds together."
 
 # OllamaChat.GuildEnvCommentGuildCommunity
 #     Description: Templates for community/social comments. Pipe-separated (|) list.
@@ -904,3 +904,17 @@ OllamaChat.RAGSimilarityThreshold = 0.3
 #     Description: Template for including RAG information in bot prompts.
 #     Placeholders (named): {rag_info}
 OllamaChat.RAGPromptTemplate = "RELEVANT INFORMATION:\n{rag_info}\nUse this information to provide accurate and detailed responses when applicable."
+
+
+# --------------------------------------------
+# Failure Handling
+# --------------------------------------------
+# OllamaChat.MaxFailures
+#     Description: Maximum number of consecutive API call failures before disabling the bot temporarily.
+#     Default:     3
+Ollamachat.MaxFailures = 3
+
+# OllamaChat.FailurePauseDurationMs
+#     Description: Duration in milliseconds to pause the bot after reaching the maximum number of failures.
+#     Default:     50
+OllamaChat.FailurePauseDurationMs = 50

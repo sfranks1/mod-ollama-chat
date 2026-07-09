@@ -43,6 +43,7 @@ extern uint32_t   g_EventChatterMaxBotsPerPlayer;
 // --------------------------------------------
 extern std::string g_OllamaUrl;
 extern std::string g_OllamaModel;
+extern std::string g_OllamaModelBackup;
 extern uint32_t    g_OllamaNumPredict;
 extern float       g_OllamaTemperature;
 extern float       g_OllamaTopP;
@@ -277,6 +278,19 @@ extern bool g_DisableForParty;
 extern bool g_EnableTypingSimulation;
 extern uint32_t g_TypingSimulationBaseDelay;      // Base delay in milliseconds
 extern uint32_t g_TypingSimulationDelayPerChar;   // Delay per character in milliseconds
+
+// --------------------------------------------
+// Timing
+// --------------------------------------------
+// settings to control how fast the bot can respond
+extern bool     g_EnableResponseDelay;          // Enable/disable response delay feature
+extern uint32_t g_MinResponseTimeMs;            // minimum response time in milliseconds
+extern uint32_t g_MaxResponseTimeMs;            // maximum response time in milliseconds
+extern float    g_ResponseWeightedByMessageLength;
+
+//Failure Handling
+extern uint32_t g_MaxFailures;                  // Maximum number of consecutive API call failures before disabling the bot temporarily
+extern uint32_t g_FailurePauseDurationMs;         // Duration to pause API calls after reaching max failures (in milliseconds)
 
 // --------------------------------------------
 // Loader Functions
