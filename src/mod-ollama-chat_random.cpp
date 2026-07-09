@@ -129,6 +129,8 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             }
         }
 
+        //Placeholder - Area chat channels proximity check goes here.
+
         bool allowWithoutProximity = g_RestrictBotsToPartyMembers && guild && hasRealPlayerInGuild;
         if (!allowWithoutProximity && !nearRealPlayer)
             continue;
@@ -234,6 +236,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             }
 
             // Spell
+            // Some of these are in here twice and I'm not sure why
             {
                 struct NamedSpell
                 {

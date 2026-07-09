@@ -34,6 +34,7 @@ uint32_t   g_EventChatterMaxBotsPerPlayer    = 2;
 // --------------------------------------------
 std::string g_OllamaUrl        = "http://localhost:11434/api/generate";
 std::string g_OllamaModel      = "llama3.2:1b";
+std::string g_OllamaModelBackup = "";
 uint32_t    g_OllamaNumPredict = 40;
 float       g_OllamaTemperature = 0.8f;
 float       g_OllamaTopP = 0.95f;
@@ -266,6 +267,10 @@ uint32_t g_MinResponseTimeMs = 1000;            // minimum response time in mill
 uint32_t g_MaxResponseTimeMs = 15000;            // maximum response time in milliseconds
 float    g_ResponseWeightedByMessageLength = 0.5f; // 0.0 = no weighting, completely random, 1.0 = fully weighted by message length, not random
 
+//Failure Handling
+uint32_t g_MaxFailures = 3;                  // Maximum number of consecutive API call failures before disabling the bot temporarily
+uint32_t g_FailurePauseDurationMs = 50;         // Duration to pause API calls after reaching max failures (in milliseconds)
+
 static std::vector<std::string> SplitString(const std::string& str, char delim)
 {
     std::vector<std::string> tokens;
@@ -364,6 +369,7 @@ void LoadOllamaChatConfig()
     g_MaxBotsToPick                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxBotsToPick", 2);
     g_OllamaUrl                       = sConfigMgr->GetOption<std::string>("OllamaChat.Url", "http://localhost:11434/api/generate");
     g_OllamaModel                     = sConfigMgr->GetOption<std::string>("OllamaChat.Model", "llama3.2:1b");
+    g_OllamaModelBackup               = sConfigMgr->GetOption<std::string>("OllamaChat.ModelBackup", "");
     g_OllamaNumPredict                = sConfigMgr->GetOption<uint32_t>("OllamaChat.NumPredict", 40);
     g_OllamaTemperature               = sConfigMgr->GetOption<float>("OllamaChat.Temperature", 0.8f);
     g_OllamaTopP                      = sConfigMgr->GetOption<float>("OllamaChat.TopP", 0.95f);
@@ -575,6 +581,10 @@ void LoadOllamaChatConfig()
     g_MinResponseTimeMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.MinResponseTimeMs", 1000);
     g_MaxResponseTimeMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxResponseTimeMs", 15000);
     g_ResponseWeightedByMessageLength = sConfigMgr->GetOption<float>("OllamaChat.ResponseWeightedByMessageLength", 0.5f);
+
+    // Failure handling
+    g_MaxFailures = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxFailures", 3);
+    g_FailurePauseDurationMs = sConfigMgr->GetOption<uint32_t>("OllamaChat.FailurePauseDurationMs", 50); // Default to 50 ms
 
     LOG_INFO("server.loading",
              "[Ollama Chat] Config loaded: Enabled = {}, SayDistance = {}, YellDistance = {}, EnableResponseDelay = {}, "

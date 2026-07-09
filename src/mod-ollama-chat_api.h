@@ -5,6 +5,13 @@
 #include <future>
 #include "mod-ollama-chat_querymanager.h"
 
+//Failure Counter
+extern std::atomic<uint32_t> g_ConsecutiveFailures;
+//Failure Pause flag
+extern std::atomic<bool> g_FailurePause;
+//Failure Timer
+extern std::chrono::steady_clock::time_point g_FailureTimer;
+
 std::string QueryOllamaAPI(const std::string& prompt);
 
 // Submits a query to the API.
